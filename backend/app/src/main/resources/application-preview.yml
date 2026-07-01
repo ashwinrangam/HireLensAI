@@ -1,0 +1,28 @@
+spring:
+  config:
+    activate:
+      on-profile: preview
+
+  application:
+    name: hirelens-backend-preview
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    com.hirelens: DEBUG
+
+hirelens:
+  preview:
+    enabled: true

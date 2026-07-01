@@ -1,0 +1,169 @@
+name: Deploy Preview
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+    branches:
+      - main
+      - develop
+
+concurrency:
+  group: deploy-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  deployments: write
+
+env:
+  PREVIEW_IMAGE: ghcr.io/${{ github.repository }}/hirelens-backend
+
+jobs:
+  deploy-preview:
+    name: Deploy Preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: preview
+      url: ${{ steps.preview.outputs.preview-url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+          cache: maven
+
+      - name: Make Maven wrapper executable
+        run: chmod +x mvnw
+
+      - name: Build backend for preview
+        run: ./mvnw -B clean package -DskipTests
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build preview Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: |
+            hirelens-backend:pr-${{ github.event.pull_request.number }}
+            hirelens-backend:preview-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Resolve preview URL
+        id: preview
+        env:
+          PREVIEW_BASE_URL: ${{ secrets.PREVIEW_BASE_URL }}
+        run: |
+          if [ -n "${PREVIEW_BASE_URL}" ]; then
+            preview_url="${PREVIEW_BASE_URL%/}/pr-${{ github.event.pull_request.number }}"
+          else
+            preview_url="https://pr-${{ github.event.pull_request.number }}.preview.hirelens.dev"
+          fi
+          echo "preview-url=${preview_url}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub deployment
+        uses: chrnorm/deployment-action@v2
+        id: deployment
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          environment: preview
+          ref: ${{ github.event.pull_request.head.sha }}
+          description: Preview deployment for PR #${{ github.event.pull_request.number }}
+          auto-merge: false
+
+      - name: Mark deployment success
+        if: success()
+        uses: chrnorm/deployment-status@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          deployment-id: ${{ steps.deployment.outputs.deployment_id }}
+          state: success
+          environment-url: ${{ steps.preview.outputs.preview-url }}
+
+      - name: Mark deployment failure
+        if: failure()
+        uses: chrnorm/deployment-status@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          deployment-id: ${{ steps.deployment.outputs.deployment_id }}
+          state: failure
+
+      - name: Post preview comment on PR
+        uses: actions/github-script@v7
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.preview-url }}
+          PREVIEW_WEBHOOK_URL: ${{ secrets.PREVIEW_DEPLOY_WEBHOOK_URL }}
+        with:
+          script: |
+            const prNumber = context.payload.pull_request.number;
+            const previewUrl = process.env.PREVIEW_URL;
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const webhookConfigured = Boolean(process.env.PREVIEW_WEBHOOK_URL);
+
+            const body = [
+              '## Backend Preview Deployment',
+              '',
+              '| Field | Value |',
+              '|-------|-------|',
+              `| Status | ${webhookConfigured ? 'Build validated — ready for preview promotion' : 'Build validated (placeholder URL)'} |`,
+              `| Preview URL | ${previewUrl} |`,
+              `| Image tag | \`hirelens-backend:pr-${prNumber}\` |`,
+              `| Commit | \`${sha}\` |`,
+              `| Spring profile | \`preview\` (non-production) |`,
+              '',
+              webhookConfigured
+                ? 'Preview promotion webhook is configured. Connect your preview platform to `PREVIEW_DEPLOY_WEBHOOK_URL`.'
+                : 'Configure `PREVIEW_BASE_URL` and `PREVIEW_DEPLOY_WEBHOOK_URL` repository secrets to enable live preview promotion.',
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+
+            const marker = '<!-- hirelens-backend-preview -->';
+            const existing = comments.find((comment) => comment.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: `${marker}\n${body}`,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body: `${marker}\n${body}`,
+              });
+            }
+
+      - name: Trigger optional preview webhook
+        env:
+          PREVIEW_DEPLOY_WEBHOOK_URL: ${{ secrets.PREVIEW_DEPLOY_WEBHOOK_URL }}
+          PREVIEW_URL: ${{ steps.preview.outputs.preview-url }}
+        run: |
+          if [ -n "${PREVIEW_DEPLOY_WEBHOOK_URL}" ]; then
+            curl -sS -X POST "${PREVIEW_DEPLOY_WEBHOOK_URL}" \
+              -H "Content-Type: application/json" \
+              -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"pr\":${{ github.event.pull_request.number }},\"sha\":\"${GITHUB_SHA}\",\"previewUrl\":\"${PREVIEW_URL}\",\"profile\":\"preview\"}"
+          else
+            echo "PREVIEW_DEPLOY_WEBHOOK_URL not configured; skipping webhook promotion."
+          fi
