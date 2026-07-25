@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
+import { motion } from "motion/react";
 import { AlertCircle, Inbox, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { fetchCandidateRecommendations } from "./mockRecommendationsApi";
 import type { CandidateRecommendations } from "./mockRecommendations";
 import { RecommendedJobCard } from "./RecommendedJobCard";
 import { SuggestedActionsList } from "./SuggestedActionsList";
+import { fadeUpItem, staggerContainer } from "../components/motion";
 import { Button } from "../components/ui/button";
 
 type LoadState = "loading" | "success" | "error" | "empty";
@@ -35,7 +37,7 @@ export function CandidateRecommendationsSection() {
 
     try {
       const result = await fetchCandidateRecommendations();
-      const isEmpty = result.jobs.length === 0 && result.actions.length === 0;
+      const isEmpty = result.jobs.length === 0;
       setData(result);
       setLoadState(isEmpty ? "empty" : "success");
     } catch (err) {
@@ -112,12 +114,17 @@ export function CandidateRecommendationsSection() {
       )}
 
       {loadState === "success" && data && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className={data.actions.length > 0 ? "grid gap-6 lg:grid-cols-2" : "grid gap-6"}>
           <div>
             <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-foreground/45">Top jobs</h3>
-            <ul className="space-y-3">
+            <motion.ul
+              className="space-y-3"
+              variants={staggerContainer}
+              initial="hidden"
+              animate="show"
+            >
               {data.jobs.map((job) => (
-                <li key={job.id}>
+                <motion.li key={job.id} variants={fadeUpItem}>
                   <RecommendedJobCard
                     job={job}
                     saved={savedJobIds.has(job.id)}
@@ -125,22 +132,24 @@ export function CandidateRecommendationsSection() {
                     onSave={() => toggleSave(job.id)}
                     onApply={() => markApplied(job.id)}
                   />
-                </li>
+                </motion.li>
               ))}
-            </ul>
+            </motion.ul>
           </div>
 
-          <div className="rounded-xl border border-border/70 bg-white p-5 sm:p-6">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground/45">Suggested actions</h3>
-            <p className="mt-1 text-xs text-foreground/45">Improve your profile to boost match quality</p>
-            <div className="mt-4">
-              <SuggestedActionsList
-                actions={data.actions}
-                dismissedIds={dismissedActionIds}
-                onDismiss={dismissAction}
-              />
+          {data.actions.length > 0 && (
+            <div className="rounded-xl border border-border/70 bg-white p-5 sm:p-6">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground/45">Suggested actions</h3>
+              <p className="mt-1 text-xs text-foreground/45">Improve your profile to boost match quality</p>
+              <div className="mt-4">
+                <SuggestedActionsList
+                  actions={data.actions}
+                  dismissedIds={dismissedActionIds}
+                  onDismiss={dismissAction}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </section>

@@ -1,12 +1,15 @@
-import { getJobDetailById } from "../jobs/mockJobDetails";
-import { mockJobListings } from "../jobs/mockJobs";
+import { supabase } from "../../lib/supabase";
+import { fetchMyCandidate } from "../candidate-data/candidateAccount";
+import { computeJobMatch, type MatchableCandidate } from "../candidate-data/jobMatching";
+import type { RequiredSkill, Tables } from "../../types/db";
 
 export type RecommendedJob = {
   id: string;
   title: string;
   company: string;
   location: string;
-  matchPercentage: number;
+  /** `null` until the candidate profile has enough data to score a match. */
+  matchPercentage: number | null;
 };
 
 export type ChatMessage = {
@@ -18,10 +21,10 @@ export type ChatMessage = {
 };
 
 export const SUGGESTED_PROMPTS = [
-  "Find remote Java architect jobs",
-  "Show jobs matching my resume",
-  "Find senior cloud roles near me",
-  "What jobs fit my skills?",
+  "Remote React roles",
+  "Senior backend jobs in Austin",
+  "Contract design work",
+  "Jobs matching my skills",
 ] as const;
 
 export type AiSearchResponse = {
@@ -29,97 +32,134 @@ export type AiSearchResponse = {
   jobs: RecommendedJob[];
 };
 
-function toRecommended(jobId: string): RecommendedJob | undefined {
-  const listing = mockJobListings.find((j) => j.id === jobId);
-  const detail = getJobDetailById(jobId);
-  if (!listing) return undefined;
-  return {
-    id: listing.id,
-    title: listing.title,
-    company: listing.company,
-    location: listing.location,
-    matchPercentage: detail?.aiMatch.percentage ?? 75,
-  };
-}
-
-function pickJobs(ids: string[]): RecommendedJob[] {
-  return ids.map(toRecommended).filter((j): j is RecommendedJob => j !== undefined);
-}
-
-function buildResponse(message: string): AiSearchResponse {
-  const lower = message.toLowerCase();
-
-  if (lower.includes("java") && lower.includes("architect")) {
-    const jobs = pickJobs(["job-7", "job-3"]);
-    return {
-      content:
-        "I found remote-friendly architect roles with Java in the stack. These match your seniority and cloud infrastructure interests.",
-      jobs,
-    };
-  }
-
-  if (lower.includes("resume") || lower.includes("matching my")) {
-    const jobs = pickJobs(["job-1", "job-2", "job-9"]);
-    return {
-      content:
-        "Based on your profile and resume, these roles align strongly with your skills, experience level, and location preferences.",
-      jobs,
-    };
-  }
-
-  if (lower.includes("cloud") || lower.includes("senior cloud")) {
-    const jobs = pickJobs(["job-3", "job-5", "job-7"]);
-    return {
-      content:
-        "Here are senior cloud and infrastructure roles near you or fully remote. Match scores reflect skills, seniority, and location fit.",
-      jobs,
-    };
-  }
-
-  if (lower.includes("skills") || lower.includes("fit my")) {
-    const jobs = pickJobs(["job-1", "job-6", "job-2"]);
-    return {
-      content:
-        "These openings overlap with your strongest skills. I ranked them by how well your background maps to each role's requirements.",
-      jobs,
-    };
-  }
-
-  if (lower.includes("remote")) {
-    const jobs = pickJobs(
-      mockJobListings.filter((j) => j.remoteStatus === "remote").slice(0, 3).map((j) => j.id),
-    );
-    return {
-      content: "Here are remote roles that match your search. You can apply or save any that stand out.",
-      jobs,
-    };
-  }
-
-  const jobs = pickJobs(["job-1", "job-2", "job-9"]);
-  return {
-    content:
-      "I pulled a few personalised recommendations based on your message. Tell me more about location, seniority, or stack to refine results.",
-    jobs,
-  };
-}
-
 export type AiSearchOptions = {
   simulateError?: boolean;
 };
 
-/**
- * Placeholder for backend AI job search chat API.
- */
-export async function sendAiSearchMessage(message: string, options: AiSearchOptions = {}): Promise<AiSearchResponse> {
-  await delay(1200);
+const RESULT_LIMIT = 4;
 
-  if (options.simulateError || message.toLowerCase().includes("simulate error")) {
-    throw new Error("The AI assistant couldn't generate a response. Please try again.");
-  }
+type JobSearchRow = Pick<
+  Tables<"jobs">,
+  | "id"
+  | "title"
+  | "location"
+  | "required_skills"
+  | "nice_to_have_skills"
+  | "min_years"
+  | "remote_policy"
+  | "seniority"
+> & { companies: { name: string } | null };
 
-  return buildResponse(message);
+const SEARCH_SELECT = `
+  id, title, location, required_skills, nice_to_have_skills, min_years,
+  remote_policy, seniority, companies ( name )
+`;
+
+/** Words too generic to narrow a job search. */
+const STOP_WORDS = new Set([
+  "find",
+  "show",
+  "me",
+  "my",
+  "jobs",
+  "job",
+  "roles",
+  "role",
+  "for",
+  "with",
+  "that",
+  "the",
+  "a",
+  "an",
+  "in",
+  "near",
+  "matching",
+  "match",
+  "skills",
+  "what",
+  "fit",
+  "any",
+  "and",
+]);
+
+function keywordsFrom(message: string): string[] {
+  return message
+    .toLowerCase()
+    .split(/[^a-z0-9+#.]+/)
+    .map((word) => word.trim())
+    .filter((word) => word.length > 1 && !STOP_WORDS.has(word))
+    .slice(0, 6);
 }
 
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function toMatchable(candidate: Tables<"candidates"> | null): MatchableCandidate | null {
+  if (!candidate) return null;
+  return {
+    skills: candidate.skills ?? [],
+    yearsExperience: candidate.years_experience,
+    location: candidate.location,
+    remotePref: candidate.remote_pref,
+  };
+}
+
+function buildContent(message: string, jobs: RecommendedJob[], scored: boolean): string {
+  if (jobs.length === 0) {
+    return `I couldn't find published roles matching "${message}". Try a different stack, seniority, or location.`;
+  }
+
+  const lead = `Here ${jobs.length === 1 ? "is a role" : `are ${jobs.length} roles`} matching "${message}".`;
+  return scored
+    ? `${lead} Each score compares your skills and experience to the role's requirements.`
+    : `${lead} Add skills and experience to your profile to see how well you match each one.`;
+}
+
+/**
+ * Keyword search over published jobs in Supabase, ranked by how well the
+ * signed-in candidate's profile matches each role. There is no embedding index,
+ * so this matches on title, description and skills rather than true semantics.
+ */
+export async function sendAiSearchMessage(
+  message: string,
+  _options: AiSearchOptions = {},
+): Promise<AiSearchResponse> {
+  const keywords = keywordsFrom(message);
+
+  let query = supabase.from("jobs").select(SEARCH_SELECT).eq("status", "published");
+
+  if (keywords.length > 0) {
+    const filters = keywords
+      .flatMap((word) => [`title.ilike.%${word}%`, `description.ilike.%${word}%`])
+      .join(",");
+    query = query.or(filters);
+  }
+
+  const { data, error } = await query.limit(50);
+  if (error) throw new Error(error.message);
+
+  const rows = (data ?? []) as unknown as JobSearchRow[];
+  const candidate = toMatchable(await fetchMyCandidate().catch(() => null));
+
+  const jobs = rows
+    .map((row) => {
+      const match = computeJobMatch(candidate, {
+        requiredSkills: (row.required_skills ?? []) as RequiredSkill[],
+        niceToHaveSkills: row.nice_to_have_skills ?? [],
+        minYears: row.min_years,
+        location: row.location,
+        remotePolicy: row.remote_policy,
+        seniority: row.seniority,
+      });
+
+      return {
+        id: row.id,
+        title: row.title,
+        company: row.companies?.name ?? "Confidential",
+        location: row.location ?? "Location not specified",
+        matchPercentage: match?.percentage ?? null,
+      };
+    })
+    .sort((a, b) => (b.matchPercentage ?? -1) - (a.matchPercentage ?? -1))
+    .slice(0, RESULT_LIMIT);
+
+  const scored = jobs.some((job) => job.matchPercentage !== null);
+  return { content: buildContent(message, jobs, scored), jobs };
 }

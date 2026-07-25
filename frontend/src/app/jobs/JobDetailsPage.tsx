@@ -10,7 +10,8 @@ import {
   RefreshCw,
   Wifi,
 } from "lucide-react";
-import { fetchJobById } from "./mockJobsApi";
+import { toast } from "sonner";
+import { applyToJob, fetchJobById, toggleSavedJob } from "./mockJobsApi";
 import type { JobDetail } from "./mockJobDetails";
 import { formatJobType } from "./mockJobDetails";
 import {
@@ -76,14 +77,25 @@ export default function JobDetailsPage() {
     void loadJob();
   }, [loadJob]);
 
-  function handleApply() {
-    if (applyState === "applied") return;
+  async function handleApply() {
+    if (applyState === "applied" || !jobId) return;
     setApplyState("confirming");
-    window.setTimeout(() => setApplyState("applied"), 600);
+    try {
+      await applyToJob(jobId);
+      setApplyState("applied");
+      toast.success("Application submitted.");
+    } catch {
+      setApplyState("idle");
+      toast.error("Could not submit your application. Please try again.");
+    }
   }
 
   function toggleSave() {
-    setSaved((prev) => !prev);
+    if (!jobId) return;
+    const next = !saved;
+    setSaved(next);
+    void toggleSavedJob(jobId, next);
+    toast.success(next ? "Job saved." : "Removed from saved jobs.");
   }
 
   return (
@@ -168,7 +180,7 @@ export default function JobDetailsPage() {
               {applyState === "applied" && (
                 <div className="mt-4 flex items-start gap-2 rounded-lg border border-[#3d7a52]/30 bg-[#eaf2ec]/50 px-3 py-2.5 text-sm text-[#1a3d2e]">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                  Application submitted — placeholder until backend integration is complete.
+                  Application submitted. The employer will see your profile in their pipeline.
                 </div>
               )}
 
@@ -195,7 +207,20 @@ export default function JobDetailsPage() {
               </div>
             </div>
 
-            <AiMatchScore match={job.aiMatch} />
+            {job.aiMatch ? (
+              <AiMatchScore match={job.aiMatch} />
+            ) : (
+              <section className="rounded-xl border border-dashed border-border/70 bg-muted/10 px-5 py-6 text-sm text-foreground/55">
+                <p className="font-medium text-foreground/70">No match score yet</p>
+                <p className="mt-1 text-xs text-foreground/45">
+                  Add your skills and experience to{" "}
+                  <Link to="/candidate/profile" className="underline hover:text-foreground">
+                    your profile
+                  </Link>{" "}
+                  to see how you compare to this role.
+                </p>
+              </section>
+            )}
 
             <div className="rounded-xl border border-border/70 bg-white p-5 sm:p-6 space-y-5">
               <section>

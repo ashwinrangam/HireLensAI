@@ -5,11 +5,12 @@ export type JobType = "full-time" | "part-time" | "contract" | "internship";
 
 export type MatchLevel = "low" | "medium" | "high";
 
+/** `null` means the profile or posting lacks the data to score that factor. */
 export type MatchBreakdown = {
-  skills: number;
-  experience: number;
-  location: number;
-  seniority: number;
+  skills: number | null;
+  experience: number | null;
+  location: number | null;
+  seniority: number | null;
 };
 
 export type CompanyInfo = {
@@ -43,7 +44,8 @@ export type JobDetail = {
   requirements: string[];
   postedAt: string;
   company: CompanyInfo;
-  aiMatch: AiMatchInfo;
+  /** `null` until the candidate profile has enough data to score the match. */
+  aiMatch: AiMatchInfo | null;
 };
 
 const COMPANY_PROFILES: Record<string, Omit<CompanyInfo, "name">> = {

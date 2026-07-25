@@ -1,4 +1,4 @@
-import { emptyEnrichmentData, mockEnrichmentData, type EnrichmentData } from "./mockEnrichmentData";
+import { emptyEnrichmentData, type EnrichmentData } from "./mockEnrichmentData";
 
 export type FetchEnrichmentOptions = {
   simulateError?: boolean;
@@ -6,21 +6,19 @@ export type FetchEnrichmentOptions = {
 };
 
 /**
- * Placeholder for backend AI enrichment API.
- * Replace with real fetch when BE enrichment service is ready.
+ * The backend runs resume enrichment as a queue pipeline but exposes no
+ * candidate-facing endpoint to read the results yet, so there is nothing real to
+ * show. Resolving to empty makes the section render its "upload a resume" state
+ * instead of sample insights; swap in the real request once it exists.
  */
-export async function fetchEnrichmentData(options: FetchEnrichmentOptions = {}): Promise<EnrichmentData> {
-  await delay(900);
-
+export async function fetchEnrichmentData(
+  options: FetchEnrichmentOptions = {},
+): Promise<EnrichmentData> {
   if (options.simulateError) {
     throw new Error("Unable to load AI insights. The enrichment service is temporarily unavailable.");
   }
 
-  if (options.simulateEmpty) {
-    return emptyEnrichmentData;
-  }
-
-  return structuredClone(mockEnrichmentData);
+  return structuredClone(emptyEnrichmentData);
 }
 
 /**

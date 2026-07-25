@@ -32,15 +32,17 @@ export function JobRecommendationCard({ job, saved, applied, onSave, onApply }: 
               {job.company}
             </p>
           </div>
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
-              matchColor(job.matchPercentage),
-            )}
-          >
-            <Sparkles className="h-3 w-3" />
-            {job.matchPercentage}%
-          </span>
+          {job.matchPercentage !== null && (
+            <span
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                matchColor(job.matchPercentage),
+              )}
+            >
+              <Sparkles className="h-3 w-3" />
+              {job.matchPercentage}%
+            </span>
+          )}
         </div>
         <p className="mt-2 flex items-center gap-1 text-xs text-foreground/50">
           <MapPin className="h-3 w-3 shrink-0" />
